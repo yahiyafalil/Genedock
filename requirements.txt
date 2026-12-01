@@ -1,0 +1,17 @@
+# GeneDock Scientific Dependencies
+streamlit>=1.35.0
+rdkit>=2024.3.1
+meeko>=0.5.0
+# Optional (only needed for standalone helper scripts minimize_protein.py & repair_protein.py; install via conda-forge):
+# openmm>=8.1.0
+# pdbfixer>=1.9.0
+biopython>=1.83
+gemmi>=0.6.5
+py3Dmol>=2.0.0
+scipy>=1.12.0
+numpy>=1.26.0
+pandas>=2.2.0
+requests>=2.31.0
+python-docx>=1.1.0
+matplotlib>=3.8.0
+python-pptx>=1.0.2

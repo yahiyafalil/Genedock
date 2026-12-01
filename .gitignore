@@ -1,0 +1,14 @@
+# Python virtual environments & caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.system_generated/
+*.log
+
+# Local backups & archives (do not upload to GitHub)
+backup_pre_fix_*/
+backup_pre_migration_*/
+*.zip
