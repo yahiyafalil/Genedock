@@ -158,3 +158,102 @@ def calculate_box_from_residues(
         "center": (round(float(center[0]), 3), round(float(center[1]), 3), round(float(center[2]), 3)),
         "size": (round(float(span[0]), 3), round(float(span[1]), 3), round(float(span[2]), 3))
     }
+
+
+def inspect_pdb_contents(pdb_path: str) -> Dict[str, Any]:
+    """
+    Inspect an uploaded PDB file to list protein chains, residue counts,
+    bound non-water/non-salt heterogen ligands, and default blind-docking box.
+    """
+    p = Path(pdb_path)
+    if not p.exists():
+        raise FileNotFoundError(f"PDB file not found: {pdb_path}")
+
+    parser = PDBParser(QUIET=True)
+    structure = parser.get_structure("uploaded_pdb", str(p))
+
+    ignored_het = {
+        "HOH", "WAT", "DOD", "TIP", "TIP3",
+        "CL", "NA", "K", "MG", "ZN", "CA", "FE", "MN",
+        "SO4", "PO4", "GOL", "EDO", "PEG", "DMS", "ACT", "ACE", "NH2"
+    }
+
+    chains: List[str] = []
+    residue_counts: Dict[str, int] = {}
+    heterogens: List[Dict[str, Any]] = []
+    protein_coords = []
+
+    for model in structure:
+        for ch in model:
+            ch_id = ch.id.strip() or "A"
+            std_count = 0
+            het_map: Dict[str, List[Any]] = {}
+            for residue in ch:
+                res_flag = residue.id[0]
+                resname = residue.get_resname().upper().strip()
+                if res_flag == " ":
+                    std_count += 1
+                    for atom in residue.get_atoms():
+                        if atom.element not in ("H", "D"):
+                            protein_coords.append(atom.coord)
+                elif resname not in ignored_het:
+                    coords_list = [atom.coord for atom in residue.get_atoms()]
+                    if len(coords_list) >= 5:
+                        het_map.setdefault(resname, []).extend(coords_list)
+
+            if std_count > 0:
+                if ch_id not in chains:
+                    chains.append(ch_id)
+                residue_counts[ch_id] = residue_counts.get(ch_id, 0) + std_count
+
+            for h_name, h_coords in het_map.items():
+                arr = np.array(h_coords)
+                c = np.mean(arr, axis=0)
+                sp = np.maximum((np.max(arr, axis=0) - np.min(arr, axis=0)) + 12.0, 20.0)
+                sp = np.minimum(sp, 40.0)
+                heterogens.append({
+                    "resname": h_name,
+                    "chain": ch_id,
+                    "atom_count": len(h_coords),
+                    "center": (round(float(c[0]), 3), round(float(c[1]), 3), round(float(c[2]), 3)),
+                    "size": (round(float(sp[0]), 3), round(float(sp[1]), 3), round(float(sp[2]), 3)),
+                })
+        break
+
+    if protein_coords:
+        p_arr = np.array(protein_coords)
+        p_center = np.mean(p_arr, axis=0)
+        p_span = np.clip((np.max(p_arr, axis=0) - np.min(p_arr, axis=0)) * 0.65, 22.0, 45.0)
+        default_center = (round(float(p_center[0]), 3), round(float(p_center[1]), 3), round(float(p_center[2]), 3))
+        default_size = (round(float(p_span[0]), 3), round(float(p_span[1]), 3), round(float(p_span[2]), 3))
+    else:
+        default_center = (0.0, 0.0, 0.0)
+        default_size = (24.0, 24.0, 24.0)
+
+    return {
+        "chains": chains or ["A"],
+        "residue_counts": residue_counts,
+        "heterogens": heterogens,
+        "default_center": default_center,
+        "default_size": default_size,
+    }
+
+
+def compute_pdbqt_center_size(pdbqt_path: str) -> Dict[str, Tuple[float, float, float]]:
+    """Compute bounding center and suggested search dimensions from any PDB/PDBQT receptor file."""
+    coords = []
+    for line in Path(pdbqt_path).read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("ATOM  "):
+            try:
+                coords.append([float(line[30:38]), float(line[38:46]), float(line[46:54])])
+            except (ValueError, IndexError):
+                continue
+    if not coords:
+        return {"center": (0.0, 0.0, 0.0), "size": (24.0, 24.0, 24.0)}
+    arr = np.array(coords)
+    c = np.mean(arr, axis=0)
+    sp = np.clip((np.max(arr, axis=0) - np.min(arr, axis=0)) * 0.65, 22.0, 45.0)
+    return {
+        "center": (round(float(c[0]), 3), round(float(c[1]), 3), round(float(c[2]), 3)),
+        "size": (round(float(sp[0]), 3), round(float(sp[1]), 3), round(float(sp[2]), 3)),
+    }

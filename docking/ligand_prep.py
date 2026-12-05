@@ -179,3 +179,71 @@ def validate_and_save_custom_pdbqt(
     }
     return out_file, metadata
 
+
+def prepare_ligand_from_pdb(
+    pdb_path: str,
+    name: Optional[str] = None,
+    output_pdbqt_path: Optional[str] = None
+) -> Tuple[Path, Dict[str, Any]]:
+    """
+    Prepare a docking-ready PDBQT ligand from a user-uploaded PDB file using RDKit and Meeko.
+    Adds explicit hydrogens, computes 3D coordinates if missing, and assigns Gasteiger charges.
+    """
+    pdb_file = Path(pdb_path)
+    if not pdb_file.exists():
+        raise FileNotFoundError(f"Ligand PDB file not found: {pdb_path}")
+
+    mol = Chem.MolFromPDBFile(str(pdb_file), sanitize=True, removeHs=False)
+    if mol is None:
+        # Fallback permissive parsing for non-standard PDB ligand atom records
+        mol = Chem.MolFromPDBFile(str(pdb_file), sanitize=False, removeHs=False)
+        if mol is not None:
+            try:
+                mol.UpdatePropertyCache(strict=False)
+                Chem.SanitizeMol(mol, catchErrors=True)
+            except Exception:
+                pass
+
+    if mol is None or mol.GetNumAtoms() == 0:
+        raise ValueError(
+            f"Could not parse a valid small-molecule structure from '{pdb_file.name}'. "
+            "Ensure it contains valid ligand ATOM/HETATM records (not a multi-chain protein)."
+        )
+
+    if mol.GetNumAtoms() == mol.GetNumHeavyAtoms():
+        mol = Chem.AddHs(mol, addCoords=True)
+
+    if mol.GetNumConformers() == 0:
+        status = AllChem.EmbedMolecule(mol, randomSeed=42)
+        if status != 0:
+            params = AllChem.ETKDGv3()
+            params.randomSeed = 42
+            AllChem.EmbedMolecule(mol, params)
+        AllChem.MMFFOptimizeMolecule(mol)
+
+    preparator = MoleculePreparation()
+    mol_setups = preparator.prepare(mol)
+    pdbqt_string, is_ok, error_msg = PDBQTWriterLegacy.write_string(mol_setups[0])
+
+    if not is_ok:
+        raise RuntimeError(f"Meeko ligand preparation failed for PDB '{pdb_file.name}': {error_msg}")
+
+    raw_stem = name or pdb_file.stem
+    clean_name = "".join(c for c in raw_stem if c.isalnum() or c in "_-").lower() or "custom_ligand"
+    out_file = Path(output_pdbqt_path) if output_pdbqt_path else (PREPARED_DIR / f"{clean_name}.pdbqt")
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    out_file.write_text(pdbqt_string, encoding="utf-8")
+
+    center, size = get_ligand_centroid_and_size(mol)
+
+    metadata = {
+        "source_pdb": str(pdb_file),
+        "name": raw_stem,
+        "output_pdbqt": str(out_file),
+        "num_atoms": mol.GetNumAtoms(),
+        "heavy_atoms": mol.GetNumHeavyAtoms(),
+        "suggested_center": center,
+        "suggested_size": size
+    }
+    return out_file, metadata
+

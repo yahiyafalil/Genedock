@@ -14,6 +14,7 @@ from pathlib import Path
 import py3Dmol
 import streamlit.components.v1 as components
 
+from core.config import DATA_DIR, PREPARED_DIR, RESULTS_DIR, PROTEINS_DIR
 from analysis.resistance_panel import (
     get_resistance_panel_summary,
     get_cml_resistance_panel_summary,
@@ -348,9 +349,9 @@ def show_resistance_view():
 
         # Coordinate resolution
         if is_cml:
-            protein_path = Path("data/prepared/1IEP_receptor_clean.pdb")
+            protein_path = PREPARED_DIR / "1IEP_receptor_clean.pdb"
             if not protein_path.exists():
-                protein_path = Path("data/proteins/1IEP.pdb")
+                protein_path = PROTEINS_DIR / "1IEP.pdb"
             rec_label = "c-Abl Kinase Domain (PDB: 1IEP)"
             gk_num = 315
             gk_name = "ILE 315 (Clash Locus)" if "T315I" in sel_complex else "THR 315 (H-Bond Donor)"
@@ -372,12 +373,12 @@ def show_resistance_view():
                 gauge_pct = 10
                 gauge_color = "#10b981"
 
-            docked_path = Path("data/prepared/imatinib.pdbqt")
+            docked_path = PREPARED_DIR / "imatinib.pdbqt"
             lig_label = sel_complex.split("+")[1].split("(")[0].strip()
 
         else:
             if "T790M" in sel_complex:
-                protein_path = Path("data/2JIV_minimized.pdb")
+                protein_path = DATA_DIR / "2JIV_minimized.pdb"
                 rec_label = "EGFR T790M (PDB: 2JIV)"
                 gk_num = 790
                 gk_name = "MET 790"
@@ -387,7 +388,7 @@ def show_resistance_view():
                 gauge_pct = 82 if "Gefitinib" in sel_complex else (74 if "Erlotinib" in sel_complex else 18)
                 gauge_color = "#ef4444" if "Osimertinib" not in sel_complex else "#10b981"
             else:
-                protein_path = Path("data/prepared/EGFR_WT_clean.pdb")
+                protein_path = PREPARED_DIR / "EGFR_WT_clean.pdb"
                 rec_label = "EGFR Wild-Type (PDB: 1M17)"
                 gk_num = 766
                 gk_name = "THR 766 (Mature Thr 790)"
@@ -398,16 +399,16 @@ def show_resistance_view():
                 gauge_color = "#10b981"
 
             if "Gefitinib" in sel_complex:
-                docked_candidates = list(Path("data/results").glob("docked_*gefitinib*.pdbqt"))
-                docked_path = docked_candidates[-1] if docked_candidates else Path("data/docked_poses_final.pdbqt")
+                docked_candidates = list(RESULTS_DIR.glob("docked_*gefitinib*.pdbqt"))
+                docked_path = docked_candidates[-1] if docked_candidates else (DATA_DIR / "docked_poses_final.pdbqt")
                 lig_label = "Gefitinib"
             elif "Erlotinib" in sel_complex:
-                docked_candidates = list(Path("data/results").glob("docked_*erlotinib*.pdbqt"))
-                docked_path = docked_candidates[-1] if docked_candidates else Path("data/prepared/erlotinib.pdbqt")
+                docked_candidates = list(RESULTS_DIR.glob("docked_*erlotinib*.pdbqt"))
+                docked_path = docked_candidates[-1] if docked_candidates else (PREPARED_DIR / "erlotinib.pdbqt")
                 lig_label = "Erlotinib"
             else:
-                docked_candidates = list(Path("data/results").glob("docked_*osimertinib*.pdbqt"))
-                docked_path = docked_candidates[-1] if docked_candidates else Path("data/prepared/osimertinib.pdbqt")
+                docked_candidates = list(RESULTS_DIR.glob("docked_*osimertinib*.pdbqt"))
+                docked_path = docked_candidates[-1] if docked_candidates else (PREPARED_DIR / "osimertinib.pdbqt")
                 lig_label = "Osimertinib"
 
         # Render 3D Py3Dmol Viewer

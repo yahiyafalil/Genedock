@@ -29,6 +29,35 @@ def render_clean_html(html_str: str):
     st.markdown(cleaned_html, unsafe_allow_html=True)
 
 
+def _pdb_or_pdbqt_to_mol(text_content: str, is_pdbqt: bool = False):
+    """Parse PDB or PDBQT text into an RDKit Mol without AutoDock element-type errors."""
+    if not is_pdbqt:
+        mol = Chem.MolFromPDBBlock(text_content, sanitize=True, removeHs=True)
+        if mol is None:
+            mol = Chem.MolFromPDBBlock(text_content, sanitize=False, removeHs=True)
+        return mol
+
+    ad_elem_map = {"A": "C", "OA": "O", "NA": "N", "SA": "S", "HD": "H", "CL": "Cl", "BR": "Br"}
+    clean_lines = []
+    for ln in text_content.splitlines():
+        if ln.startswith(("ATOM  ", "HETATM")):
+            ad_type = ln[76:79].strip().upper() if len(ln) > 76 else ""
+            elem = ad_elem_map.get(ad_type)
+            if not elem:
+                raw_name = ln[12:16].strip()
+                alpha = "".join(c for c in raw_name if c.isalpha())
+                elem = alpha[:2].capitalize() if alpha.upper().startswith(("CL", "BR")) else (alpha[:1].upper() or "C")
+            padded = ln[:66].ljust(76) + elem.rjust(2)
+            clean_lines.append(padded)
+        elif ln.startswith(("CONECT", "END")):
+            clean_lines.append(ln)
+    pdb_block = "\n".join(clean_lines) + "\n"
+    mol = Chem.MolFromPDBBlock(pdb_block, sanitize=True, removeHs=True)
+    if mol is None:
+        mol = Chem.MolFromPDBBlock(pdb_block, sanitize=False, removeHs=True)
+    return mol
+
+
 def render_2d_mol_svg(mol, width: int = 480, height: int = 340) -> str:
     """
     Renders an RDKit Mol object as a dark-theme SVG with glowing cyan/silver bonds,
@@ -257,7 +286,11 @@ def show_ligand_explorer():
     """
     render_clean_html(header_html)
 
-    tab_search, tab_local = st.tabs(["🔍 Search PubChem Compound", "📂 Project Ligand Library"])
+    tab_search, tab_upload, tab_local = st.tabs([
+        "🔍 Search PubChem Compound",
+        "📁 Add Ligand File (.pdb / .sdf / .pdbqt)",
+        "📂 Project Ligand Library",
+    ])
 
     # =========================================================================
     # TAB 1: SEARCH PUBCHEM
@@ -332,9 +365,22 @@ def show_ligand_explorer():
                     with btn_load:
                         st.write("")
                         if st.button("⚡ Stage for Docking", key="tab1_stage_btn", use_container_width=True, type="primary"):
-                            st.session_state["custom_ligand_path"] = str(data["local_path"])
-                            st.session_state["custom_ligand_name"] = data["name"].capitalize()
-                            st.toast(f"'{data['name'].capitalize()}' staged as active docking ligand!", icon="⚡")
+                            try:
+                                from docking.ligand_prep import prepare_ligand_from_sdf, prepare_ligand_from_smiles
+                                sdf_p = Path(data["local_path"])
+                                if sdf_p.exists():
+                                    out_pdbqt, _ = prepare_ligand_from_sdf(str(sdf_p))
+                                elif data.get("smiles"):
+                                    out_pdbqt, _ = prepare_ligand_from_smiles(data["smiles"], name=data["name"])
+                                else:
+                                    out_pdbqt = sdf_p
+                                st.session_state["custom_ligand_path"] = str(out_pdbqt)
+                                st.session_state["custom_ligand_name"] = data["name"].capitalize()
+                                st.session_state["use_custom_ligand_mode"] = True
+                                st.toast(f"'{data['name'].capitalize()}' prepared & staged for Live Docking Studio!", icon="⚡")
+                                st.success("✓ Prepared PDBQT & staged! Open **Live Docking Studio** in the sidebar.")
+                            except Exception as stage_err:
+                                st.error(f"Staging error: {stage_err}")
 
                     with btn_save:
                         st.write("")
@@ -433,7 +479,99 @@ def show_ligand_explorer():
                     render_clean_html(ext_html)
 
     # =========================================================================
-    # TAB 2: LOCAL LIGAND LIBRARY
+    # TAB 2: ADD LIGAND FILE (.PDB / .SDF / .PDBQT)
+    # =========================================================================
+    with tab_upload:
+        st.markdown(
+            """
+            <div style="font-family: 'Orbitron', sans-serif; font-size: 15px; font-weight: 800; color: #ffffff; margin-bottom: 4px;">
+              📁 ADD CUSTOM LIGAND STRUCTURE FROM COMPUTER
+            </div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #94a3b8; margin-bottom: 16px;">
+              Upload any small-molecule ligand (.pdb, .sdf, or .pdbqt) to inspect Lipinski Rule of 5 properties, view 2D/3D conformers, and prepare for AutoDock Vina
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        uploaded_lig = st.file_uploader(
+            "📁 Add Ligand File (.pdb, .sdf, or .pdbqt)",
+            type=["pdb", "sdf", "pdbqt"],
+            key="ligand_explorer_file_uploader"
+        )
+        if uploaded_lig is not None:
+            l_bytes = uploaded_lig.read()
+            l_stem = Path(uploaded_lig.name).stem
+            l_ext = uploaded_lig.name.lower()
+            l_sig = f"{uploaded_lig.name}_{len(l_bytes)}"
+            LIGANDS_DIR.mkdir(parents=True, exist_ok=True)
+            text_content = l_bytes.decode("utf-8", errors="replace")
+
+            try:
+                if st.session_state.get("le_prep_sig") != l_sig:
+                    if l_ext.endswith(".pdb"):
+                        from docking.ligand_prep import prepare_ligand_from_pdb
+                        saved_l = LIGANDS_DIR / uploaded_lig.name
+                        saved_l.write_bytes(l_bytes)
+                        out_pdbqt, meta = prepare_ligand_from_pdb(str(saved_l), name=l_stem)
+                    elif l_ext.endswith(".sdf"):
+                        from docking.ligand_prep import prepare_ligand_from_sdf
+                        saved_l = LIGANDS_DIR / uploaded_lig.name
+                        saved_l.write_bytes(l_bytes)
+                        out_pdbqt, meta = prepare_ligand_from_sdf(str(saved_l))
+                    else:
+                        from docking.ligand_prep import validate_and_save_custom_pdbqt
+                        out_pdbqt, meta = validate_and_save_custom_pdbqt(text_content, name=l_stem)
+                    st.session_state["le_prep_sig"] = l_sig
+                    st.session_state["le_out_pdbqt"] = str(out_pdbqt)
+                    st.session_state["le_meta"] = meta
+
+                out_pdbqt_str = st.session_state["le_out_pdbqt"]
+                meta = st.session_state.get("le_meta", {})
+
+                mol_up = None
+                if l_ext.endswith(".sdf"):
+                    mol_up = Chem.MolFromMolBlock(text_content, removeHs=True)
+                else:
+                    mol_up = _pdb_or_pdbqt_to_mol(text_content, is_pdbqt=l_ext.endswith(".pdbqt"))
+
+                admet_up = evaluate_druglikeness(mol=mol_up) if mol_up else None
+
+                up_c1, up_c2 = st.columns([3, 2])
+                with up_c1:
+                    st.success(f"✓ Prepared `{uploaded_lig.name}` ➔ `{Path(out_pdbqt_str).name}`")
+                with up_c2:
+                    if st.button("⚡ Stage Ligand for Live Docking Studio ➡️", key="le_stage_upload_btn", type="primary", use_container_width=True):
+                        st.session_state["custom_ligand_path"] = out_pdbqt_str
+                        st.session_state["custom_ligand_name"] = l_stem
+                        st.session_state["custom_ligand_suggested_center"] = meta.get("suggested_center")
+                        st.session_state["custom_ligand_suggested_size"] = meta.get("suggested_size")
+                        st.session_state["use_custom_ligand_mode"] = True
+                        st.success(f"✓ `{l_stem}` staged! Select **Live Docking Studio** in the sidebar to dock.")
+
+                up_left, up_right = st.columns([1, 1])
+                with up_left:
+                    up_view_mode = st.radio(
+                        "Structure Preview Mode:",
+                        ["3D Conformer (py3Dmol WebGL)", "2D Topology (Dark SVG)"],
+                        horizontal=True,
+                        key="le_upload_view_mode"
+                    )
+                    if up_view_mode == "2D Topology (Dark SVG)" and mol_up:
+                        components.html(render_2d_mol_svg(mol_up, width=480, height=340), height=360)
+                    else:
+                        fmt = "sdf" if l_ext.endswith(".sdf") else ("pdbqt" if l_ext.endswith(".pdbqt") else "pdb")
+                        render_3d_conformer_view(text_content, format_type=fmt, width=480, height=340)
+                with up_right:
+                    if admet_up:
+                        render_druglikeness_card(admet_up)
+                    else:
+                        st.info("3D structure prepared for docking. RDKit Lipinski breakdown unavailable for this coordinate formatting.")
+            except Exception as up_err:
+                st.error(f"Uploaded ligand processing error: {up_err}")
+
+    # =========================================================================
+    # TAB 3: LOCAL LIGAND LIBRARY
     # =========================================================================
     with tab_local:
         st.markdown(
@@ -448,12 +586,12 @@ def show_ligand_explorer():
             unsafe_allow_html=True
         )
 
-        local_files = list(LIGANDS_DIR.glob("*.sdf"))
+        local_files = list(LIGANDS_DIR.glob("*.sdf")) + list(LIGANDS_DIR.glob("*.pdb"))
         prepared_pdbqts = list(PREPARED_DIR.glob("*.pdbqt"))
         all_library_files = sorted(local_files + prepared_pdbqts, key=lambda p: p.name.lower())
 
         if not all_library_files:
-            st.info("No saved structures in library yet. Use Tab 1 to retrieve compounds from PubChem.")
+            st.info("No saved structures in library yet. Use Tab 1 to retrieve compounds from PubChem or Tab 2 to upload a file.")
         else:
             sel_col, action_col = st.columns([3, 2])
             with sel_col:
@@ -465,9 +603,23 @@ def show_ligand_explorer():
                 st.write("")
                 st.write("")
                 if st.button("⚡ Stage Selected Ligand for Docking", key="tab2_stage_btn", type="primary", use_container_width=True):
-                    st.session_state["custom_ligand_path"] = str(selected_path)
-                    st.session_state["custom_ligand_name"] = selected_path.stem.capitalize()
-                    st.toast(f"Staged '{selected_path.name}' for docking calculations!", icon="⚡")
+                    try:
+                        suf = selected_path.suffix.lower()
+                        if suf == ".pdb":
+                            from docking.ligand_prep import prepare_ligand_from_pdb
+                            out_p, _ = prepare_ligand_from_pdb(str(selected_path))
+                        elif suf == ".sdf":
+                            from docking.ligand_prep import prepare_ligand_from_sdf
+                            out_p, _ = prepare_ligand_from_sdf(str(selected_path))
+                        else:
+                            out_p = selected_path
+                        st.session_state["custom_ligand_path"] = str(out_p)
+                        st.session_state["custom_ligand_name"] = selected_path.stem.capitalize()
+                        st.session_state["use_custom_ligand_mode"] = True
+                        st.toast(f"Prepared & staged '{selected_path.name}' for Live Docking Studio!", icon="⚡")
+                        st.success(f"✓ Staged `{Path(out_p).name}`! Open **Live Docking Studio** in the sidebar.")
+                    except Exception as st_err:
+                        st.error(f"Could not stage ligand: {st_err}")
 
             st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
 
@@ -477,8 +629,8 @@ def show_ligand_explorer():
             if selected_path.suffix.lower() == ".sdf":
                 supplier = Chem.SDMolSupplier(str(selected_path), removeHs=True)
                 mol = next((m for m in supplier if m is not None), None)
-            elif selected_path.suffix.lower() == ".pdbqt":
-                mol = Chem.MolFromPDBBlock(content, removeHs=True)
+            elif selected_path.suffix.lower() in (".pdbqt", ".pdb"):
+                mol = _pdb_or_pdbqt_to_mol(content, is_pdbqt=(selected_path.suffix.lower() == ".pdbqt"))
 
             admet = evaluate_druglikeness(mol=mol) if mol else None
 
@@ -500,7 +652,8 @@ def show_ligand_explorer():
                     else:
                         st.warning("2D topology could not be generated from this coordinate file.")
                 else:
-                    fmt = "sdf" if selected_path.suffix.lower() == ".sdf" else "pdbqt"
+                    suf_v = selected_path.suffix.lower()
+                    fmt = "sdf" if suf_v == ".sdf" else ("pdb" if suf_v == ".pdb" else "pdbqt")
                     render_3d_conformer_view(content, format_type=fmt, width=480, height=340)
                 st.markdown("</div>", unsafe_allow_html=True)
 

@@ -279,7 +279,11 @@ def show_protein_explorer():
             st.session_state["selected_disease_target"] = BENCHMARK_TARGETS["1J3I"]["header_sync"]
             st.rerun()
 
-    tab_search, tab_local = st.tabs(["🔍 Fetch from RCSB PDB", "📂 Local Structures"])
+    tab_search, tab_upload, tab_local = st.tabs([
+        "🔍 Fetch from RCSB PDB",
+        "📁 Add Target File (.pdb / .pdbqt)",
+        "📂 Local Structures",
+    ])
 
     # ==========================================
     # TAB 1: SEARCH RCSB
@@ -573,7 +577,115 @@ def show_protein_explorer():
                 """)
 
     # ==========================================
-    # TAB 2: LOCAL STRUCTURES
+    # TAB 2: ADD CUSTOM TARGET FILE (.PDB / .PDBQT)
+    # ==========================================
+    with tab_upload:
+        st.subheader("📁 Upload Custom Target Protein Structure (.pdb or .pdbqt)")
+        st.caption(
+            "Upload any protein structure directly from your computer. GeneDock automatically cleans solvent waters, "
+            "isolates your chosen chain, detects bound ligands for grid-box centering, and compiles a Vina-ready PDBQT."
+        )
+        uploaded_prot = st.file_uploader(
+            "📁 Add Target Protein File (.pdb or .pdbqt)",
+            type=["pdb", "pdbqt"],
+            key="protein_explorer_file_uploader"
+        )
+        if uploaded_prot is not None:
+            up_bytes = uploaded_prot.read()
+            up_stem = Path(uploaded_prot.name).stem
+            up_sig = f"{uploaded_prot.name}_{len(up_bytes)}"
+            try:
+                if uploaded_prot.name.lower().endswith(".pdb"):
+                    from docking.box_calculator import inspect_pdb_contents
+                    from docking.protein_prep import prepare_uploaded_receptor_pdb
+                    PROTEINS_DIR.mkdir(parents=True, exist_ok=True)
+                    saved_pdb = PROTEINS_DIR / uploaded_prot.name
+                    saved_pdb.write_bytes(up_bytes)
+                    p_info = inspect_pdb_contents(str(saved_pdb))
+                    chains_opts = p_info["chains"] + (["ALL"] if len(p_info["chains"]) > 1 else [])
+
+                    uc1, uc2 = st.columns([1, 2])
+                    with uc1:
+                        up_chain = st.selectbox("Select Chain", chains_opts, key=f"pe_chain_{up_sig}")
+                    with uc2:
+                        up_box_opts = ["Protein Geometric Center (Blind Box)"]
+                        up_het_map = {}
+                        for h in p_info["heterogens"]:
+                            lbl = f"Co-Crystal Ligand: {h['resname']} (Chain {h['chain']}, {h['atom_count']} atoms)"
+                            up_box_opts.insert(0, lbl)
+                            up_het_map[lbl] = h
+                        up_box_choice = st.selectbox("Grid Box Center Source", up_box_opts, key=f"pe_box_{up_sig}")
+
+                    prep_sig = f"{up_sig}_{up_chain}"
+                    if st.session_state.get("pe_prep_sig") != prep_sig:
+                        with st.spinner(f"Cleaning '{uploaded_prot.name}' and running Meeko receptor prep..."):
+                            prep_out = prepare_uploaded_receptor_pdb(str(saved_pdb), target_chain=up_chain)
+                        st.session_state["pe_prep_sig"] = prep_sig
+                        st.session_state["pe_prep_out"] = prep_out
+
+                    prep_out = st.session_state["pe_prep_out"]
+                    chosen_center = up_het_map[up_box_choice]["center"] if up_box_choice in up_het_map else p_info["default_center"]
+                    chosen_size = up_het_map[up_box_choice]["size"] if up_box_choice in up_het_map else p_info["default_size"]
+                    view_pdb_text = Path(prep_out["clean_pdb"]).read_text(errors="replace")
+                    rec_pdbqt_path = prep_out["receptor_pdbqt"]
+                    view_pdb_path = prep_out["clean_pdb"]
+                    res_count_disp = sum(p_info["residue_counts"].values())
+                else:
+                    from docking.box_calculator import compute_pdbqt_center_size
+                    PREPARED_DIR.mkdir(parents=True, exist_ok=True)
+                    safe_s = "".join(c for c in up_stem if c.isalnum() or c in "_-") or "custom_receptor"
+                    out_pdbqt = PREPARED_DIR / f"{safe_s}.pdbqt"
+                    out_pdbqt.write_bytes(up_bytes)
+                    pdb_lines = [ln[:66] for ln in up_bytes.decode("utf-8", errors="replace").splitlines() if ln.startswith(("ATOM  ", "HETATM", "TER", "END"))]
+                    preview_pdb = PREPARED_DIR / f"{safe_s}_preview.pdb"
+                    preview_pdb.write_text("\n".join(pdb_lines) + "\n", encoding="utf-8")
+                    box_calc = compute_pdbqt_center_size(str(out_pdbqt))
+                    chosen_center = box_calc["center"]
+                    chosen_size = box_calc["size"]
+                    view_pdb_text = preview_pdb.read_text(errors="replace")
+                    rec_pdbqt_path = str(out_pdbqt)
+                    view_pdb_path = str(preview_pdb)
+                    up_chain = "A"
+                    res_count_disp = len([ln for ln in pdb_lines if ln.startswith("ATOM  ")])
+
+                col_uv, col_ui = st.columns([60, 40])
+                with col_uv:
+                    view = py3Dmol.view(width=720, height=480)
+                    view.addModel(view_pdb_text, "pdb")
+                    view.setStyle({"model": 0}, {"cartoon": {"color": "#38bdf8", "opacity": 0.9}})
+                    view.setBackgroundColor("#02040a")
+                    view.zoomTo()
+                    components.html(inject_camera_preset_toolbar(view._make_html(), has_ligand=False), height=500, scrolling=False)
+                with col_ui:
+                    st.markdown(
+                        f"""
+                        <div style="background:rgba(8,16,32,0.88); border:1px solid rgba(0,240,255,0.3); border-radius:10px; padding:16px; font-family:'JetBrains Mono',monospace; font-size:11px; margin-bottom:12px;">
+                          <div style="font-family:'Orbitron',sans-serif; font-size:12px; font-weight:800; color:#00f0ff; margin-bottom:10px;">
+                            UPLOADED TARGET TELEMETRY
+                          </div>
+                          <div style="margin-bottom:6px;">File: <strong style="color:#ffffff;">{uploaded_prot.name}</strong></div>
+                          <div style="margin-bottom:6px;">Chain: <strong style="color:#38bdf8;">{up_chain}</strong> | Elements/Res: <strong style="color:#ffffff;">{res_count_disp}</strong></div>
+                          <div style="margin-bottom:6px;">Prepared PDBQT: <strong style="color:#10b981;">{Path(rec_pdbqt_path).name}</strong></div>
+                          <div style="margin-bottom:6px;">Box Center: <strong style="color:#f59e0b;">{chosen_center}</strong></div>
+                          <div>Box Size: <strong style="color:#a855f7;">{chosen_size} Å</strong></div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
+                    if st.button("🚀 Stage Target for Live Docking Studio ➡️", key="pe_stage_upload_btn", type="primary", use_container_width=True):
+                        st.session_state["custom_target_pdbqt"] = rec_pdbqt_path
+                        st.session_state["custom_target_view_pdb"] = view_pdb_path
+                        st.session_state["custom_target_name"] = f"{up_stem} (Chain {up_chain})"
+                        st.session_state["custom_target_center"] = chosen_center
+                        st.session_state["custom_target_size"] = chosen_size
+                        st.session_state["use_custom_target_mode"] = True
+                        st.session_state["prepared_docking_receptor"] = rec_pdbqt_path
+                        st.success("✓ Target staged! Select **Live Docking Studio** in the sidebar to run docking with this receptor.")
+            except Exception as err:
+                st.error(f"Uploaded target processing error: {err}")
+
+    # ==========================================
+    # TAB 3: LOCAL STRUCTURES
     # ==========================================
     with tab_local:
         st.subheader("Local Macromolecular Structures in Workspace")
@@ -623,5 +735,22 @@ def show_protein_explorer():
                     unsafe_allow_html=True
                 )
                 if st.button("⚡ Set as Active Receptor for Live Docking Studio", use_container_width=True):
-                    st.session_state["prepared_docking_receptor"] = str(sel_path)
-                    st.success(f"✓ Selected `{sel_name}` as active docking receptor!")
+                    try:
+                        from docking.box_calculator import inspect_pdb_contents
+                        from docking.protein_prep import prepare_uploaded_receptor_pdb
+                        with st.spinner(f"Preparing `{sel_name}` for AutoDock Vina..."):
+                            loc_info = inspect_pdb_contents(str(sel_path))
+                            loc_chain = loc_info["chains"][0] if loc_info["chains"] else "A"
+                            loc_prep = prepare_uploaded_receptor_pdb(str(sel_path), target_chain=loc_chain)
+                        loc_center = loc_info["heterogens"][0]["center"] if loc_info["heterogens"] else loc_info["default_center"]
+                        loc_size = loc_info["heterogens"][0]["size"] if loc_info["heterogens"] else loc_info["default_size"]
+                        st.session_state["custom_target_pdbqt"] = loc_prep["receptor_pdbqt"]
+                        st.session_state["custom_target_view_pdb"] = loc_prep["clean_pdb"]
+                        st.session_state["custom_target_name"] = f"{sel_path.stem} (Chain {loc_chain})"
+                        st.session_state["custom_target_center"] = loc_center
+                        st.session_state["custom_target_size"] = loc_size
+                        st.session_state["use_custom_target_mode"] = True
+                        st.session_state["prepared_docking_receptor"] = loc_prep["receptor_pdbqt"]
+                        st.success(f"✓ Prepared and staged `{sel_name}`! Open **Live Docking Studio** in the sidebar to dock against it.")
+                    except Exception as loc_err:
+                        st.error(f"Receptor preparation error: {loc_err}")

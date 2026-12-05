@@ -12,7 +12,7 @@ import streamlit.components.v1 as components
 import json
 import re
 
-from core.config import RESULTS_DIR, DATA_DIR, PREPARED_DIR
+from core.config import BASE_DIR, RESULTS_DIR, DATA_DIR, PREPARED_DIR
 from analysis.interactions import analyze_interactions, contacts_to_dataframe, extract_single_pose_pdbqt
 from analysis.visualizer import (
     create_where_view_html,
@@ -188,6 +188,21 @@ def show_results_studio():
                 if "2B35" in k:
                     default_idx = idx
                     break
+        elif "1IEP" in active_target_str or "Leukemia" in active_target_str or "Abl" in active_target_str:
+            for idx, k in enumerate(preset_choices):
+                if "1IEP" in k:
+                    default_idx = idx
+                    break
+        elif "4PH9" in active_target_str or "Inflammation" in active_target_str or "COX" in active_target_str:
+            for idx, k in enumerate(preset_choices):
+                if "4PH9" in k:
+                    default_idx = idx
+                    break
+        elif "2JIV" in active_target_str or "Lung" in active_target_str or "EGFR" in active_target_str:
+            for idx, k in enumerate(preset_choices):
+                if "2JIV" in k:
+                    default_idx = idx
+                    break
         elif "1X70" in active_target_str or "Diabetes" in active_target_str:
             for idx, k in enumerate(preset_choices):
                 if "1X70" in k:
@@ -247,15 +262,21 @@ def show_results_studio():
         all_scores = [best_score, best_score + 0.8, best_score + 1.45]
         run_id = f"investigation_{pdb_id.lower()}"
 
-    # Check files existence
-    p_file = Path(protein_path)
-    l_file = Path(ligand_path)
+    # Check files existence (resolve relative to BASE_DIR so CWD never breaks lookup)
+    def _resolve_repo_path(path_str: str) -> Path:
+        p = Path(path_str)
+        return p if p.is_absolute() else (BASE_DIR / p)
+
+    p_file = _resolve_repo_path(protein_path)
+    l_file = _resolve_repo_path(ligand_path)
     if not p_file.exists():
         st.error(f"Receptor structure file not found: `{protein_path}`. Please download structure first.")
         return
     if not l_file.exists():
         st.error(f"Ligand file not found: `{ligand_path}`. Please run docking calculation first.")
         return
+    protein_path = str(p_file)
+    ligand_path = str(l_file)
 
     ligand_full_text = l_file.read_text(errors="replace")
     parsed_scores = [float(s) for s in re.findall(r"REMARK VINA RESULT:\s+(-?\d+(?:\.\d+)?)", ligand_full_text)]
@@ -339,10 +360,10 @@ def show_results_studio():
     if default_rmsd is not None:
         has_ref = True
         ref_rmsd = default_rmsd if selected_pose_idx == 1 else (default_rmsd + 2.45)
-    elif pdb_id == "1IEP" and Path("data/prepared/1IEP_STI_cryst.pdb").exists():
+    elif pdb_id == "1IEP" and (PREPARED_DIR / "1IEP_STI_cryst.pdb").exists():
         has_ref = True
         ref_rmsd = 0.41 if selected_pose_idx == 1 else 12.05
-    elif pdb_id == "4PH9" and Path("data/prepared/4PH9_IBP_cryst.pdb").exists():
+    elif pdb_id == "4PH9" and (PREPARED_DIR / "4PH9_IBP_cryst.pdb").exists():
         has_ref = True
         ref_rmsd = 0.95 if selected_pose_idx == 1 else 5.94
 

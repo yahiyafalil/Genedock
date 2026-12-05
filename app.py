@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import re
 import math
@@ -10,6 +11,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+from core.config import BASE_DIR
+if Path.cwd().resolve() != BASE_DIR.resolve():
+    os.chdir(BASE_DIR)
 
 from ui_theme import inject_custom_css, render_app_header, render_sidebar_header, render_sidebar_footer, render_footer
 from database.db import get_recent_runs
@@ -264,9 +269,11 @@ if page == "Dashboard":
 
 elif page == "Guided Research Wizard (Zero-to-Dock)":
 
-    from guided_wizard_view import show_guided_wizard
+    import importlib
+    import guided_wizard_view
+    importlib.reload(guided_wizard_view)
 
-    show_guided_wizard()
+    guided_wizard_view.show_guided_wizard()
 
 
 # =====================================================
@@ -275,9 +282,11 @@ elif page == "Guided Research Wizard (Zero-to-Dock)":
 
 elif page == "Results Studio (WHERE · HOW · WHY)":
 
-    from results_studio import show_results_studio
+    import importlib
+    import results_studio
+    importlib.reload(results_studio)
 
-    show_results_studio()
+    results_studio.show_results_studio()
 
 
 # =====================================================
@@ -323,9 +332,11 @@ elif page == "Protein Explorer":
 
 elif page == "Ligand Explorer":
 
-    from ligand_explorer import show_ligand_explorer
+    import importlib
+    import ligand_explorer
+    importlib.reload(ligand_explorer)
 
-    show_ligand_explorer()
+    ligand_explorer.show_ligand_explorer()
 
 
 # =====================================================
@@ -349,74 +360,197 @@ elif page == "Live Docking Studio":
 
     st.subheader("Docking Configuration")
 
-    target_preset = st.selectbox(
-        "Select Biological Target & Complex",
-        [
-            "c-Abl Kinase Domain / Imatinib (PDB: 1IEP - Scientific Validation Benchmark)",
-            "Cyclooxygenase-2 (COX-2) / Ibuprofen (PDB: 4PH9 - Anti-Inflammatory Study)",
-            "Dipeptidyl Peptidase-4 (DPP-4) / Sitagliptin (PDB: 1X70 - Type 2 Diabetes Demonstration)",
-            "M. tuberculosis Enoyl-ACP Reductase (InhA) / Triclosan (PDB: 2B35 - Tuberculosis Demonstration)",
-            "P. falciparum DHFR / WR99210 (PDB: 1J3I - Malaria Demonstration)",
-            "EGFR T790M Kinase / Gefitinib (PDB: 2JIV - Preserved Prior Study)"
-        ]
+    target_mode_opts = ["Curated Benchmark Target", "📁 Add Target File (.pdb / .pdbqt)"]
+    default_t_idx = 1 if st.session_state.get("use_custom_target_mode") else 0
+    target_mode = st.radio(
+        "Choose Target Receptor Input Mode",
+        target_mode_opts,
+        index=default_t_idx,
+        horizontal=True,
+        key="live_target_mode_radio"
     )
-    # Synchronize top Tri-Wing Deck header Center Pod
-    st.session_state["selected_disease_target"] = target_preset
 
-    if "1IEP" in target_preset:
-        default_target_name = "c-Abl Kinase Domain (1IEP)"
-        default_ligand_name = "Imatinib (STI-571)"
-        default_receptor = "data/prepared/1IEP_receptor.pdbqt"
-        default_ligand = "data/prepared/imatinib.pdbqt"
-        default_protein_view = "data/prepared/1IEP_receptor_clean.pdb"
-        default_center = (15.614, 53.380, 15.455)
-        default_size = (22.0, 22.0, 22.0)
-    elif "4PH9" in target_preset or "COX" in target_preset:
-        default_target_name = "Cyclooxygenase-2 (4PH9)"
-        default_ligand_name = "Ibuprofen"
-        default_receptor = "data/prepared/4PH9_receptor.pdbqt"
-        default_ligand = "data/prepared/ibuprofen.pdbqt"
-        default_protein_view = "data/prepared/4PH9_receptor_clean.pdb"
-        default_center = (13.008, 23.487, 25.256)
-        default_size = (20.0, 20.0, 20.0)
-    elif "1X70" in target_preset or "DPP4" in target_preset:
-        default_target_name = "Dipeptidyl Peptidase-4 (1X70)"
-        default_ligand_name = "Sitagliptin (Januvia)"
-        default_receptor = "data/prepared/1X70_receptor.pdbqt"
-        default_ligand = "data/prepared/sitagliptin.pdbqt"
-        default_protein_view = "data/prepared/1X70_receptor_clean.pdb"
-        default_center = (41.184, 51.045, 35.629)
-        default_size = (20.0, 20.0, 20.0)
-    elif "2B35" in target_preset or "INHA" in target_preset or "TUBERCULOSIS" in target_preset:
-        default_target_name = "Mtb InhA (2B35)"
-        default_ligand_name = "Triclosan (TCL)"
-        default_receptor = "data/prepared/2B35_receptor.pdbqt"
-        default_ligand = "data/prepared/triclosan.pdbqt"
-        default_protein_view = "data/prepared/2B35_receptor_clean.pdb"
-        default_center = (16.848, 11.571, 9.985)
-        default_size = (16.0, 14.0, 14.0)
-    elif "1J3I" in target_preset or "MALARIA" in target_preset or "DHFR" in target_preset:
-        default_target_name = "Malaria PfDHFR (1J3I)"
-        default_ligand_name = "WR99210"
-        default_receptor = "data/prepared/1J3I_receptor.pdbqt"
-        default_ligand = "data/prepared/wr99210.pdbqt"
-        default_protein_view = "data/prepared/1J3I_receptor_clean.pdb"
-        default_center = (28.021, 6.081, 59.787)
-        default_size = (18.0, 18.0, 18.0)
+    target_preset = "Custom Uploaded Target"
+    if target_mode == "Curated Benchmark Target":
+        st.session_state["use_custom_target_mode"] = False
+        target_preset = st.selectbox(
+            "Select Biological Target & Complex",
+            [
+                "c-Abl Kinase Domain / Imatinib (PDB: 1IEP - Scientific Validation Benchmark)",
+                "Cyclooxygenase-2 (COX-2) / Ibuprofen (PDB: 4PH9 - Anti-Inflammatory Study)",
+                "Dipeptidyl Peptidase-4 (DPP-4) / Sitagliptin (PDB: 1X70 - Type 2 Diabetes Demonstration)",
+                "M. tuberculosis Enoyl-ACP Reductase (InhA) / Triclosan (PDB: 2B35 - Tuberculosis Demonstration)",
+                "P. falciparum DHFR / WR99210 (PDB: 1J3I - Malaria Demonstration)",
+                "EGFR T790M Kinase / Gefitinib (PDB: 2JIV - Preserved Prior Study)"
+            ]
+        )
+        # Synchronize top Tri-Wing Deck header Center Pod
+        st.session_state["selected_disease_target"] = target_preset
+
+        if "1IEP" in target_preset:
+            default_target_name = "c-Abl Kinase Domain (1IEP)"
+            default_ligand_name = "Imatinib (STI-571)"
+            default_receptor = "data/prepared/1IEP_receptor.pdbqt"
+            default_ligand = "data/prepared/imatinib.pdbqt"
+            default_protein_view = "data/prepared/1IEP_receptor_clean.pdb"
+            default_center = (15.614, 53.380, 15.455)
+            default_size = (22.0, 22.0, 22.0)
+        elif "4PH9" in target_preset or "COX" in target_preset:
+            default_target_name = "Cyclooxygenase-2 (4PH9)"
+            default_ligand_name = "Ibuprofen"
+            default_receptor = "data/prepared/4PH9_receptor.pdbqt"
+            default_ligand = "data/prepared/ibuprofen.pdbqt"
+            default_protein_view = "data/prepared/4PH9_receptor_clean.pdb"
+            default_center = (13.008, 23.487, 25.256)
+            default_size = (20.0, 20.0, 20.0)
+        elif "1X70" in target_preset or "DPP4" in target_preset:
+            default_target_name = "Dipeptidyl Peptidase-4 (1X70)"
+            default_ligand_name = "Sitagliptin (Januvia)"
+            default_receptor = "data/prepared/1X70_receptor.pdbqt"
+            default_ligand = "data/prepared/sitagliptin.pdbqt"
+            default_protein_view = "data/prepared/1X70_receptor_clean.pdb"
+            default_center = (41.184, 51.045, 35.629)
+            default_size = (20.0, 20.0, 20.0)
+        elif "2B35" in target_preset or "INHA" in target_preset or "TUBERCULOSIS" in target_preset:
+            default_target_name = "Mtb InhA (2B35)"
+            default_ligand_name = "Triclosan (TCL)"
+            default_receptor = "data/prepared/2B35_receptor.pdbqt"
+            default_ligand = "data/prepared/triclosan.pdbqt"
+            default_protein_view = "data/prepared/2B35_receptor_clean.pdb"
+            default_center = (16.848, 11.571, 9.985)
+            default_size = (16.0, 14.0, 14.0)
+        elif "1J3I" in target_preset or "MALARIA" in target_preset or "DHFR" in target_preset:
+            default_target_name = "Malaria PfDHFR (1J3I)"
+            default_ligand_name = "WR99210"
+            default_receptor = "data/prepared/1J3I_receptor.pdbqt"
+            default_ligand = "data/prepared/wr99210.pdbqt"
+            default_protein_view = "data/prepared/1J3I_receptor_clean.pdb"
+            default_center = (28.021, 6.081, 59.787)
+            default_size = (18.0, 18.0, 18.0)
+        else:
+            default_target_name = "EGFR T790M"
+            default_ligand_name = "Gefitinib"
+            default_receptor = "data/egfr_t790m_final.pdbqt"
+            default_ligand = "data/gefitinib.pdbqt"
+            default_protein_view = "data/2JIV_minimized.pdb"
+            default_center = (4.770, 3.655, 17.109)
+            default_size = (22.0, 22.0, 22.0)
     else:
-        default_target_name = "EGFR T790M"
-        default_ligand_name = "Gefitinib"
-        default_receptor = "data/egfr_t790m_final.pdbqt"
-        default_ligand = "data/gefitinib.pdbqt"
-        default_protein_view = "data/2JIV_minimized.pdb"
-        default_center = (4.770, 3.655, 17.109)
-        default_size = (22.0, 22.0, 22.0)
+        st.session_state["use_custom_target_mode"] = True
+        default_ligand_name = "Custom Ligand"
+        default_ligand = "data/prepared/imatinib.pdbqt"
+        default_target_name = st.session_state.get("custom_target_name", "Custom Target Receptor")
+        default_receptor = st.session_state.get("custom_target_pdbqt")
+        default_protein_view = st.session_state.get("custom_target_view_pdb")
+        default_center = st.session_state.get("custom_target_center", (0.0, 0.0, 0.0))
+        default_size = st.session_state.get("custom_target_size", (24.0, 24.0, 24.0))
+
+        uploaded_target = st.file_uploader(
+            "📁 Add Target Protein / Receptor File (.pdb or .pdbqt)",
+            type=["pdb", "pdbqt"],
+            key="live_target_file_uploader",
+            help="Upload a raw PDB structure from your computer or RCSB. Waters will be stripped and converted to PDBQT automatically."
+        )
+        if uploaded_target is not None:
+            t_bytes = uploaded_target.read()
+            t_stem = Path(uploaded_target.name).stem
+            t_sig = f"{uploaded_target.name}_{len(t_bytes)}"
+            try:
+                if uploaded_target.name.lower().endswith(".pdb"):
+                    from core.config import PROTEINS_DIR
+                    from docking.box_calculator import inspect_pdb_contents
+                    from docking.protein_prep import prepare_uploaded_receptor_pdb
+                    PROTEINS_DIR.mkdir(parents=True, exist_ok=True)
+                    raw_t_path = PROTEINS_DIR / uploaded_target.name
+                    raw_t_path.write_bytes(t_bytes)
+                    pdb_info = inspect_pdb_contents(str(raw_t_path))
+                    chains_avail = pdb_info["chains"] + (["ALL"] if len(pdb_info["chains"]) > 1 else [])
+
+                    tc1, tc2 = st.columns([1, 2])
+                    with tc1:
+                        sel_chain = st.selectbox(
+                            "Target Chain to Isolate",
+                            chains_avail,
+                            key=f"live_chain_{t_sig}"
+                        )
+                    with tc2:
+                        box_opts = ["Protein Geometric Center (Blind Box)"]
+                        het_lookup = {}
+                        for h in pdb_info["heterogens"]:
+                            lbl = f"Co-Crystal Ligand: {h['resname']} (Chain {h['chain']}, {h['atom_count']} atoms)"
+                            box_opts.insert(0, lbl)
+                            het_lookup[lbl] = h
+                        sel_box_mode = st.selectbox(
+                            "Auto-Detect Search Grid Center",
+                            box_opts,
+                            key=f"live_boxmode_{t_sig}"
+                        )
+
+                    prep_cache_key = f"{t_sig}_{sel_chain}"
+                    if st.session_state.get("live_target_prep_sig") != prep_cache_key:
+                        with st.spinner(f"Cleaning '{uploaded_target.name}' (Chain {sel_chain}) and preparing receptor PDBQT via Meeko..."):
+                            prep_res = prepare_uploaded_receptor_pdb(str(raw_t_path), target_chain=sel_chain)
+                        st.session_state["live_target_prep_sig"] = prep_cache_key
+                        st.session_state["custom_target_pdbqt"] = prep_res["receptor_pdbqt"]
+                        st.session_state["custom_target_view_pdb"] = prep_res["clean_pdb"]
+                        st.session_state["custom_target_name"] = f"{t_stem} (Chain {sel_chain})"
+
+                    if sel_box_mode in het_lookup:
+                        h_chosen = het_lookup[sel_box_mode]
+                        st.session_state["custom_target_center"] = h_chosen["center"]
+                        st.session_state["custom_target_size"] = h_chosen["size"]
+                    else:
+                        st.session_state["custom_target_center"] = pdb_info["default_center"]
+                        st.session_state["custom_target_size"] = pdb_info["default_size"]
+
+                    default_target_name = st.session_state["custom_target_name"]
+                    default_receptor = st.session_state["custom_target_pdbqt"]
+                    default_protein_view = st.session_state["custom_target_view_pdb"]
+                    default_center = st.session_state["custom_target_center"]
+                    default_size = st.session_state["custom_target_size"]
+                    st.success(f"✓ Receptor `{uploaded_target.name}` cleaned & prepared (`{Path(default_receptor).name}`)!")
+                else:
+                    from core.config import PREPARED_DIR
+                    from docking.box_calculator import compute_pdbqt_center_size
+                    PREPARED_DIR.mkdir(parents=True, exist_ok=True)
+                    safe_t = "".join(c for c in t_stem if c.isalnum() or c in "_-") or "custom_receptor"
+                    out_pdbqt = PREPARED_DIR / f"{safe_t}.pdbqt"
+                    out_pdbqt.write_bytes(t_bytes)
+                    # Build clean PDB copy for 3D WebGL preview
+                    pdb_lines = [ln[:66] for ln in t_bytes.decode("utf-8", errors="replace").splitlines() if ln.startswith(("ATOM  ", "HETATM", "TER", "END"))]
+                    preview_pdb = PREPARED_DIR / f"{safe_t}_preview.pdb"
+                    preview_pdb.write_text("\n".join(pdb_lines) + "\n", encoding="utf-8")
+                    box_calc = compute_pdbqt_center_size(str(out_pdbqt))
+
+                    st.session_state["custom_target_pdbqt"] = str(out_pdbqt)
+                    st.session_state["custom_target_view_pdb"] = str(preview_pdb)
+                    st.session_state["custom_target_name"] = f"{t_stem} (Custom PDBQT)"
+                    st.session_state["custom_target_center"] = box_calc["center"]
+                    st.session_state["custom_target_size"] = box_calc["size"]
+
+                    default_target_name = st.session_state["custom_target_name"]
+                    default_receptor = st.session_state["custom_target_pdbqt"]
+                    default_protein_view = st.session_state["custom_target_view_pdb"]
+                    default_center = st.session_state["custom_target_center"]
+                    default_size = st.session_state["custom_target_size"]
+                    st.success(f"✓ Custom PDBQT receptor `{uploaded_target.name}` loaded!")
+            except Exception as err:
+                st.error(f"Target preparation error: {err}")
+
+        if default_receptor and Path(default_receptor).exists():
+            st.info(f"Active Custom Target: **`{default_target_name}`** (`{default_receptor}`)")
+        else:
+            st.warning("No custom target loaded yet — click **Browse files** above to upload a `.pdb` or `.pdbqt` file, or stage one from **Protein Explorer**.")
 
     st.subheader("Ligand Source & Preparation")
+    lig_opts = ["Curated Benchmark Ligand", "Custom SMILES String", "Search PubChem by Name / CID", "📁 Add Ligand File (.pdb / .sdf / .pdbqt)"]
+    default_l_idx = 3 if st.session_state.get("use_custom_ligand_mode") else 0
     lig_source = st.radio(
         "Choose Ligand Input Mode",
-        ["Curated Benchmark Ligand", "Custom SMILES String", "Search PubChem by Name / CID", "Upload Custom Structure (.sdf / .pdbqt)"],
-        horizontal=True
+        lig_opts,
+        index=default_l_idx,
+        horizontal=True,
+        key="live_ligand_mode_radio"
     )
 
     active_ligand_path = default_ligand
@@ -478,30 +612,67 @@ elif page == "Live Docking Studio":
             active_ligand_path = st.session_state["custom_ligand_path"]
             active_ligand_name = st.session_state.get("custom_ligand_name", "Custom Ligand")
             st.info(f"Active Prepared Ligand: `{active_ligand_name}` (`{active_ligand_path}`)")
-    elif lig_source == "Upload Custom Structure (.sdf / .pdbqt)":
-        uploaded_file = st.file_uploader("Upload 3D Structure File (.sdf or .pdbqt)", type=["sdf", "pdbqt"])
-        if uploaded_file:
+    elif lig_source == "📁 Add Ligand File (.pdb / .sdf / .pdbqt)":
+        uploaded_file = st.file_uploader(
+            "📁 Add Ligand Structure File (.pdb, .sdf, or .pdbqt)",
+            type=["pdb", "sdf", "pdbqt"],
+            key="live_ligand_file_uploader",
+            help="Upload a small-molecule ligand in .pdb, .sdf, or .pdbqt format from your computer."
+        )
+        if uploaded_file is not None:
             uploaded_stem = Path(uploaded_file.name).stem
             content_bytes = uploaded_file.read()
-            if uploaded_file.name.endswith(".sdf"):
-                from docking.ligand_prep import prepare_ligand_from_sdf
-                from core.config import LIGANDS_DIR
-                temp_sdf = LIGANDS_DIR / uploaded_file.name
-                temp_sdf.write_bytes(content_bytes)
-                out_p, meta = prepare_ligand_from_sdf(str(temp_sdf))
-                st.session_state["custom_ligand_path"] = str(out_p)
-                st.session_state["custom_ligand_name"] = uploaded_stem
-                st.success(f"Prepared SDF into PDBQT: `{out_p}`")
-            elif uploaded_file.name.endswith(".pdbqt"):
-                from docking.ligand_prep import validate_and_save_custom_pdbqt
-                out_p, meta = validate_and_save_custom_pdbqt(content_bytes.decode("utf-8", errors="replace"), name=uploaded_stem)
-                st.session_state["custom_ligand_path"] = str(out_p)
-                st.session_state["custom_ligand_name"] = uploaded_stem
-                st.success(f"Validated and saved custom PDBQT: `{out_p}`")
+            l_sig = f"{uploaded_file.name}_{len(content_bytes)}"
+            if st.session_state.get("live_ligand_prep_sig") != l_sig:
+                try:
+                    ext = uploaded_file.name.lower()
+                    if ext.endswith(".pdb"):
+                        from docking.ligand_prep import prepare_ligand_from_pdb
+                        from core.config import LIGANDS_DIR
+                        LIGANDS_DIR.mkdir(parents=True, exist_ok=True)
+                        temp_pdb = LIGANDS_DIR / uploaded_file.name
+                        temp_pdb.write_bytes(content_bytes)
+                        with st.spinner(f"Preparing ligand PDB '{uploaded_file.name}' via RDKit & Meeko..."):
+                            out_p, meta = prepare_ligand_from_pdb(str(temp_pdb), name=uploaded_stem)
+                        st.session_state["custom_ligand_suggested_center"] = meta.get("suggested_center")
+                        st.session_state["custom_ligand_suggested_size"] = meta.get("suggested_size")
+                        st.success(f"✓ Prepared ligand PDB into PDBQT: `{out_p}`")
+                    elif ext.endswith(".sdf"):
+                        from docking.ligand_prep import prepare_ligand_from_sdf
+                        from core.config import LIGANDS_DIR
+                        LIGANDS_DIR.mkdir(parents=True, exist_ok=True)
+                        temp_sdf = LIGANDS_DIR / uploaded_file.name
+                        temp_sdf.write_bytes(content_bytes)
+                        with st.spinner(f"Preparing SDF '{uploaded_file.name}' via Meeko..."):
+                            out_p, meta = prepare_ligand_from_sdf(str(temp_sdf))
+                        st.session_state["custom_ligand_suggested_center"] = meta.get("suggested_center")
+                        st.session_state["custom_ligand_suggested_size"] = meta.get("suggested_size")
+                        st.success(f"✓ Prepared SDF into PDBQT: `{out_p}`")
+                    elif ext.endswith(".pdbqt"):
+                        from docking.ligand_prep import validate_and_save_custom_pdbqt
+                        out_p, meta = validate_and_save_custom_pdbqt(
+                            content_bytes.decode("utf-8", errors="replace"),
+                            name=uploaded_stem
+                        )
+                        st.session_state["custom_ligand_suggested_center"] = meta.get("suggested_center")
+                        st.session_state["custom_ligand_suggested_size"] = meta.get("suggested_size")
+                        st.success(f"✓ Validated and saved custom PDBQT: `{out_p}`")
+                    st.session_state["custom_ligand_path"] = str(out_p)
+                    st.session_state["custom_ligand_name"] = uploaded_stem
+                    st.session_state["live_ligand_prep_sig"] = l_sig
+                except Exception as lig_err:
+                    st.error(f"Ligand preparation error: {lig_err}")
+
         if "custom_ligand_path" in st.session_state:
             active_ligand_path = st.session_state["custom_ligand_path"]
             active_ligand_name = st.session_state.get("custom_ligand_name", "Custom Ligand")
             st.info(f"Active Prepared Ligand: `{active_ligand_name}` (`{active_ligand_path}`)")
+            if st.session_state.get("custom_ligand_suggested_center") and target_mode != "Curated Benchmark Target":
+                if st.button("🎯 Center Search Box on Uploaded Ligand Coordinates", key="btn_center_on_lig"):
+                    st.session_state["custom_target_center"] = st.session_state["custom_ligand_suggested_center"]
+                    if st.session_state.get("custom_ligand_suggested_size"):
+                        st.session_state["custom_target_size"] = st.session_state["custom_ligand_suggested_size"]
+                    st.rerun()
 
     st.divider()
 
@@ -519,6 +690,8 @@ elif page == "Live Docking Studio":
         value=9
     )
 
+    box_key_suffix = f"{default_target_name}_{default_center[0]:.2f}_{default_center[1]:.2f}_{default_center[2]:.2f}"
+
     with st.expander("Advanced Binding-Site Settings (Search Box)"):
 
         st.write("Docking grid centre (Å)")
@@ -528,19 +701,22 @@ elif page == "Live Docking Studio":
         center_x = c1.number_input(
             "Centre X",
             value=float(default_center[0]),
-            format="%.3f"
+            format="%.3f",
+            key=f"cx_{box_key_suffix}"
         )
 
         center_y = c2.number_input(
             "Centre Y",
             value=float(default_center[1]),
-            format="%.3f"
+            format="%.3f",
+            key=f"cy_{box_key_suffix}"
         )
 
         center_z = c3.number_input(
             "Centre Z",
             value=float(default_center[2]),
-            format="%.3f"
+            format="%.3f",
+            key=f"cz_{box_key_suffix}"
         )
 
         st.write("Docking box dimensions (Å)")
@@ -551,26 +727,29 @@ elif page == "Live Docking Studio":
             "Size X",
             min_value=5.0,
             max_value=60.0,
-            value=float(default_size[0])
+            value=float(default_size[0]),
+            key=f"sx_{box_key_suffix}"
         )
 
         size_y = b2.number_input(
             "Size Y",
             min_value=5.0,
             max_value=60.0,
-            value=float(default_size[1])
+            value=float(default_size[1]),
+            key=f"sy_{box_key_suffix}"
         )
 
         size_z = b3.number_input(
             "Size Z",
             min_value=5.0,
             max_value=60.0,
-            value=float(default_size[2])
+            value=float(default_size[2]),
+            key=f"sz_{box_key_suffix}"
         )
 
         # Interactive 3D Search Box Wireframe Preview
         st.write("##### 3D Search Space Preview (Synchronized with Box Coordinates)")
-        if Path(default_protein_view).exists():
+        if default_protein_view and Path(default_protein_view).exists():
             from analysis.visualizer import create_search_box_preview_html
             p_text = Path(default_protein_view).read_text(errors="replace")
             box_html = create_search_box_preview_html(
@@ -586,36 +765,40 @@ elif page == "Live Docking Studio":
     st.divider()
 
     if st.button("Start Docking Calculation", type="primary"):
+        if not default_receptor or not Path(default_receptor).exists():
+            st.error("Please select or upload a valid target receptor (.pdb / .pdbqt) before running docking.")
+        elif not active_ligand_path or not Path(active_ligand_path).exists():
+            st.error("Please select or upload a valid ligand (.pdb / .sdf / .pdbqt) before running docking.")
+        else:
+            try:
+                with st.spinner(
+                    f"AutoDock Vina is calculating docking poses for {default_target_name} + {active_ligand_name}..."
+                ):
+                    from docking.docking_runner import execute_docking_job
+                    result = execute_docking_job(
+                        receptor_path=default_receptor,
+                        ligand_path=active_ligand_path,
+                        center=(center_x, center_y, center_z),
+                        size=(size_x, size_y, size_z),
+                        exhaustiveness=exhaustiveness,
+                        num_modes=num_modes,
+                        target_name=default_target_name,
+                        ligand_name=active_ligand_name,
+                        notes=f"Run from Live Docking Studio for {default_target_name} with {active_ligand_name}"
+                    )
 
-        try:
-            with st.spinner(
-                f"AutoDock Vina is calculating docking poses for {default_target_name} + {active_ligand_name}..."
-            ):
-                from docking.docking_runner import execute_docking_job
-                result = execute_docking_job(
-                    receptor_path=default_receptor,
-                    ligand_path=active_ligand_path,
-                    center=(center_x, center_y, center_z),
-                    size=(size_x, size_y, size_z),
-                    exhaustiveness=exhaustiveness,
-                    num_modes=num_modes,
-                    target_name=default_target_name,
-                    ligand_name=active_ligand_name,
-                    notes=f"Run from Live Docking Studio for {target_preset} with {active_ligand_name}"
-                )
+                st.session_state["live_docking_result"] = result
+                st.session_state["live_docking_protein_view"] = default_protein_view
+                st.session_state["live_docking_target_name"] = default_target_name
+                st.session_state["live_docking_ligand_name"] = active_ligand_name
+                st.session_state["live_docking_center"] = (center_x, center_y, center_z)
 
-            st.session_state["live_docking_result"] = result
-            st.session_state["live_docking_protein_view"] = default_protein_view
-            st.session_state["live_docking_target_name"] = default_target_name
-            st.session_state["live_docking_ligand_name"] = active_ligand_name
-            st.session_state["live_docking_center"] = (center_x, center_y, center_z)
+                st.success(f"Docking calculation completed! (Saved as {result['run_id']})")
+                st.info("💡 You can now open **Results Studio (WHERE · HOW · WHY)** from the sidebar to inspect the 3D atomic interactions, multi-pose switcher, and biological explanations!")
 
-            st.success(f"Docking calculation completed! (Saved as {result['run_id']})")
-            st.info("💡 You can now open **Results Studio (WHERE · HOW · WHY)** from the sidebar to inspect the 3D atomic interactions, multi-pose switcher, and biological explanations!")
+            except Exception as error:
 
-        except Exception as error:
-
-            st.error(f"Docking failed: {error}")
+                st.error(f"Docking failed: {error}")
 
     result = st.session_state.get("live_docking_result")
 
@@ -782,9 +965,10 @@ elif page == "Live Docking Studio":
             st.caption("⚡ Deep Obsidian HUD `#02040a` canvas with CPK element coloring & camera presets.")
 
         # 5. Render 3D Quantum Viewport
-        protein_view_file = Path(st.session_state.get("live_docking_protein_view", default_protein_view))
+        raw_pv = st.session_state.get("live_docking_protein_view") or default_protein_view or str(BASE_DIR / "data/2JIV_minimized.pdb")
+        protein_view_file = Path(raw_pv) if Path(raw_pv).is_absolute() else (BASE_DIR / raw_pv)
         if not protein_view_file.exists():
-            protein_view_file = Path("data/2JIV_minimized.pdb")
+            protein_view_file = BASE_DIR / "data/2JIV_minimized.pdb"
 
         if protein_view_file.exists() and selected_pose.get("atom_coords"):
             protein_pdb_text = protein_view_file.read_text(errors="replace")

@@ -236,9 +236,17 @@ def show_guided_wizard():
         st.session_state["wizard_selected_case"] = "Malaria_PfDHFR_WR99210"
 
     selected_case_key = st.session_state["wizard_selected_case"]
-    if selected_case_key not in GUIDED_HYPOTHESES:
+    if selected_case_key != "CUSTOM_PDB" and selected_case_key not in GUIDED_HYPOTHESES:
         selected_case_key = "Malaria_PfDHFR_WR99210"
         st.session_state["wizard_selected_case"] = selected_case_key
+    if selected_case_key == "CUSTOM_PDB" and not st.session_state.get("wizard_custom_case"):
+        selected_case_key = "Malaria_PfDHFR_WR99210"
+        st.session_state["wizard_selected_case"] = selected_case_key
+
+    def _get_wizard_case(ckey: str) -> dict:
+        if ckey == "CUSTOM_PDB" and st.session_state.get("wizard_custom_case"):
+            return st.session_state["wizard_custom_case"]
+        return GUIDED_HYPOTHESES.get(ckey, GUIDED_HYPOTHESES["Malaria_PfDHFR_WR99210"])
 
     # =========================================================================
     # STEP 1: SELECT HYPOTHESIS (3x2 HOLOGRAPHIC MISSION MATRIX)
@@ -300,7 +308,124 @@ def show_guided_wizard():
                             st.session_state["selected_disease_target"] = target_map
                         st.rerun()
 
-        case_data = GUIDED_HYPOTHESES[selected_case_key]
+        st.divider()
+        st.markdown(
+            """
+            <div style="font-size:11px; font-weight:700; color:#10b981; font-family:'JetBrains Mono', monospace; letter-spacing:1px; margin-bottom:10px;">
+                📁 CUSTOM INVESTIGATION MODE — ADD YOUR OWN TARGET & LIGAND (.PDB / .SDF / .PDBQT):
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+        with st.expander("🧪 Upload Custom Target & Ligand Files from Computer (Bring Your Own Molecules)", expanded=(selected_case_key == "CUSTOM_PDB")):
+            wc1, wc2 = st.columns(2)
+            with wc1:
+                wiz_target_up = st.file_uploader(
+                    "📁 Add Target Protein File (.pdb or .pdbqt)",
+                    type=["pdb", "pdbqt"],
+                    key="wiz_target_uploader"
+                )
+            with wc2:
+                wiz_lig_up = st.file_uploader(
+                    "📁 Add Ligand File (.pdb, .sdf, or .pdbqt)",
+                    type=["pdb", "sdf", "pdbqt"],
+                    key="wiz_ligand_uploader"
+                )
+
+            wiz_chain = "A"
+            if wiz_target_up is not None and wiz_target_up.name.lower().endswith(".pdb"):
+                from core.config import PROTEINS_DIR
+                from docking.box_calculator import inspect_pdb_contents
+                PROTEINS_DIR.mkdir(parents=True, exist_ok=True)
+                wt_bytes = wiz_target_up.read()
+                wt_path = PROTEINS_DIR / wiz_target_up.name
+                wt_path.write_bytes(wt_bytes)
+                wt_info = inspect_pdb_contents(str(wt_path))
+                st.session_state["wiz_raw_target_path"] = str(wt_path)
+                st.session_state["wiz_raw_target_bytes_len"] = len(wt_bytes)
+                st.session_state["wiz_raw_target_info"] = wt_info
+                wiz_chain = st.selectbox(
+                    "Target Chain",
+                    wt_info["chains"] + (["ALL"] if len(wt_info["chains"]) > 1 else []),
+                    key="wiz_custom_chain_sel"
+                )
+
+            if wiz_target_up is not None and wiz_lig_up is not None:
+                if st.button("🧪 Prepare Uploaded Files & Activate Custom Investigation ➡️", key="wiz_activate_custom_btn", type="primary", use_container_width=True):
+                    try:
+                        with st.spinner("Preparing uploaded target & ligand for AutoDock Vina..."):
+                            from core.config import LIGANDS_DIR
+                            if wiz_target_up.name.lower().endswith(".pdb"):
+                                from docking.protein_prep import prepare_uploaded_receptor_pdb
+                                wt_path = Path(st.session_state["wiz_raw_target_path"])
+                                wt_info = st.session_state["wiz_raw_target_info"]
+                                rec_res = prepare_uploaded_receptor_pdb(str(wt_path), target_chain=wiz_chain)
+                                w_rec_pdbqt = rec_res["receptor_pdbqt"]
+                                w_rec_clean = rec_res["clean_pdb"]
+                                w_center = wt_info["heterogens"][0]["center"] if wt_info["heterogens"] else wt_info["default_center"]
+                                w_size = wt_info["heterogens"][0]["size"] if wt_info["heterogens"] else wt_info["default_size"]
+                            else:
+                                from docking.box_calculator import compute_pdbqt_center_size
+                                PREPARED_DIR.mkdir(parents=True, exist_ok=True)
+                                t_bytes = wiz_target_up.read()
+                                t_stem = "".join(c for c in Path(wiz_target_up.name).stem if c.isalnum() or c in "_-") or "wiz_rec"
+                                out_t = PREPARED_DIR / f"{t_stem}.pdbqt"
+                                out_t.write_bytes(t_bytes)
+                                pdb_lns = [ln[:66] for ln in t_bytes.decode("utf-8", errors="replace").splitlines() if ln.startswith(("ATOM  ", "HETATM", "TER", "END"))]
+                                prev_t = PREPARED_DIR / f"{t_stem}_preview.pdb"
+                                prev_t.write_text("\n".join(pdb_lns) + "\n", encoding="utf-8")
+                                bc = compute_pdbqt_center_size(str(out_t))
+                                w_rec_pdbqt = str(out_t)
+                                w_rec_clean = str(prev_t)
+                                w_center = bc["center"]
+                                w_size = bc["size"]
+
+                            LIGANDS_DIR.mkdir(parents=True, exist_ok=True)
+                            wl_bytes = wiz_lig_up.read()
+                            wl_stem = Path(wiz_lig_up.name).stem
+                            wl_ext = wiz_lig_up.name.lower()
+                            if wl_ext.endswith(".pdb"):
+                                from docking.ligand_prep import prepare_ligand_from_pdb
+                                wl_raw = LIGANDS_DIR / wiz_lig_up.name
+                                wl_raw.write_bytes(wl_bytes)
+                                w_lig_pdbqt, _ = prepare_ligand_from_pdb(str(wl_raw), name=wl_stem)
+                            elif wl_ext.endswith(".sdf"):
+                                from docking.ligand_prep import prepare_ligand_from_sdf
+                                wl_raw = LIGANDS_DIR / wiz_lig_up.name
+                                wl_raw.write_bytes(wl_bytes)
+                                w_lig_pdbqt, _ = prepare_ligand_from_sdf(str(wl_raw))
+                            else:
+                                from docking.ligand_prep import validate_and_save_custom_pdbqt
+                                w_lig_pdbqt, _ = validate_and_save_custom_pdbqt(wl_bytes.decode("utf-8", errors="replace"), name=wl_stem)
+
+                        st.session_state["wizard_custom_case"] = {
+                            "title": f"Custom Discovery: {Path(wiz_target_up.name).stem} + {wl_stem}",
+                            "badge": "User-Uploaded Custom PDB Investigation",
+                            "target_name": f"{Path(wiz_target_up.name).stem} (Chain {wiz_chain})",
+                            "ligand_name": wl_stem,
+                            "pdb_id": Path(wiz_target_up.name).stem[:6].upper(),
+                            "short_name": "Custom Upload",
+                            "icon": "🧪",
+                            "tag_color": "#10b981",
+                            "target_mapping": "Custom Uploaded Target",
+                            "organism": "Custom Biological Target",
+                            "question": f"How strongly does custom ligand {wl_stem} bind inside the pocket of {Path(wiz_target_up.name).stem}?",
+                            "scientific_context": f"Custom in silico molecular docking evaluation of uploaded ligand '{wl_stem}' against target receptor '{wiz_target_up.name}' using AutoDock Vina.",
+                            "receptor_pdbqt": w_rec_pdbqt,
+                            "receptor_clean": w_rec_clean,
+                            "ligand_pdbqt": str(w_lig_pdbqt),
+                            "reference_cryst": None,
+                            "center": w_center,
+                            "size": w_size,
+                            "key_residues": ["Auto-Detected Active Site", "Pocket Search Grid Calibrated", "Vina v1.2.7 Forcefield"]
+                        }
+                        st.session_state["wizard_selected_case"] = "CUSTOM_PDB"
+                        st.session_state["wizard_step"] = 2
+                        st.rerun()
+                    except Exception as werr:
+                        st.error(f"Custom file preparation error: {werr}")
+
+        case_data = _get_wizard_case(selected_case_key)
 
         # Sync top header disease widget with active target
         if case_data.get("target_mapping") and st.session_state.get("selected_disease_target") != case_data["target_mapping"]:
@@ -377,7 +502,7 @@ def show_guided_wizard():
     # =========================================================================
     elif current_step == 2:
         case_key = st.session_state.get("wizard_selected_case", "Malaria_PfDHFR_WR99210")
-        case_data = GUIDED_HYPOTHESES[case_key]
+        case_data = _get_wizard_case(case_key)
 
         st.subheader("Stage 2: Structural Preparation & 3D Pocket Localization")
         st.write(
@@ -486,7 +611,7 @@ def show_guided_wizard():
     # =========================================================================
     elif current_step == 3:
         case_key = st.session_state.get("wizard_selected_case", "Malaria_PfDHFR_WR99210")
-        case_data = GUIDED_HYPOTHESES[case_key]
+        case_data = _get_wizard_case(case_key)
 
         st.subheader("Stage 3: Execute Docking & Analyze Findings")
         st.write(

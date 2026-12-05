@@ -11,6 +11,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 import py3Dmol
 
+from core.config import BASE_DIR, RESULTS_DIR
 from analysis.interactions import extract_single_pose_pdbqt
 from analysis.visualizer import inject_camera_preset_toolbar
 def render_clean_html(html_str: str):
@@ -327,7 +328,7 @@ def show_scientific_validation_view():
 
     # Attempt to load recent JSON report if available
     if cfg["report_prefix"]:
-        report_files = sorted(list(Path("data/results").glob(f"{cfg['report_prefix']}*.json")))
+        report_files = sorted(list(RESULTS_DIR.glob(f"{cfg['report_prefix']}*.json")))
         if report_files:
             try:
                 data = json.loads(report_files[-1].read_text(encoding="utf-8"))
@@ -453,10 +454,14 @@ def show_scientific_validation_view():
             """
         )
 
-        # Read protein and ligand files
-        prot_p = Path(cfg["protein_file"])
-        cryst_p = Path(cfg["cryst_file"])
-        docked_p = Path(cfg["docked_file"])
+        # Read protein and ligand files (resolved against BASE_DIR)
+        def _res_path(p_str: str) -> Path:
+            p = Path(p_str)
+            return p if p.is_absolute() else (BASE_DIR / p)
+
+        prot_p = _res_path(cfg["protein_file"])
+        cryst_p = _res_path(cfg["cryst_file"])
+        docked_p = _res_path(cfg["docked_file"])
 
         prot_text = prot_p.read_text(errors="replace") if prot_p.exists() else ""
         cryst_text = cryst_p.read_text(errors="replace") if cryst_p.exists() else ""

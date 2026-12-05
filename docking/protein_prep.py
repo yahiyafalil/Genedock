@@ -24,6 +24,8 @@ class TargetChainStandardResidues(Select):
         self.keep_heterogens = [h.upper().strip() for h in keep_heterogens] if keep_heterogens else []
 
     def accept_chain(self, chain):
+        if self.target_chain == "ALL":
+            return True
         return chain.id.upper() == self.target_chain
 
     def accept_residue(self, residue):
@@ -134,9 +136,15 @@ def prepare_receptor_pdbqt(
     out_file = Path(output_pdbqt_path) if output_pdbqt_path else (PREPARED_DIR / f"{stem}.pdbqt")
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # Locate mk_prepare_receptor in .venv/Scripts/ or system PATH
-    venv_mk = BASE_DIR / ".venv" / "Scripts" / "mk_prepare_receptor.exe"
-    mk_exe = str(venv_mk) if venv_mk.exists() else (shutil.which("mk_prepare_receptor") or "mk_prepare_receptor")
+    # Locate mk_prepare_receptor in current Python env (Windows/Linux) or system PATH
+    py_dir = Path(sys.executable).parent
+    candidates = [
+        py_dir / "mk_prepare_receptor",
+        py_dir / "mk_prepare_receptor.exe",
+        BASE_DIR / ".venv" / "Scripts" / "mk_prepare_receptor.exe",
+        BASE_DIR / ".venv" / "bin" / "mk_prepare_receptor",
+    ]
+    mk_exe = next((str(c) for c in candidates if c.is_file()), None) or shutil.which("mk_prepare_receptor") or "mk_prepare_receptor"
 
     cmd = [
         mk_exe,
@@ -155,3 +163,39 @@ def prepare_receptor_pdbqt(
         )
 
     return out_file
+
+
+def prepare_uploaded_receptor_pdb(
+    pdb_path: str,
+    target_chain: str = "A",
+    keep_heterogens: Optional[List[str]] = None
+) -> Dict[str, Any]:
+    """
+    Clean an uploaded protein PDB file (strip solvent/waters, isolate chain)
+    and compile it into a docking-ready receptor PDBQT via Meeko.
+    """
+    in_file = Path(pdb_path)
+    safe_stem = "".join(c for c in in_file.stem if c.isalnum() or c in "_-") or "custom_receptor"
+    chain_tag = target_chain.upper().strip() or "A"
+
+    clean_pdb = clean_protein_pdb(
+        pdb_path=str(in_file),
+        target_chain=chain_tag,
+        output_path=str(PREPARED_DIR / f"{safe_stem}_chain{chain_tag}_clean.pdb"),
+        keep_heterogens=keep_heterogens,
+    )
+    if not clean_pdb.exists() or clean_pdb.stat().st_size == 0:
+        raise ValueError(
+            f"No standard amino acid residues found in chain '{chain_tag}' of '{in_file.name}'."
+        )
+
+    pdbqt_path = prepare_receptor_pdbqt(
+        clean_pdb_path=str(clean_pdb),
+        output_pdbqt_path=str(PREPARED_DIR / f"{safe_stem}_chain{chain_tag}_receptor.pdbqt"),
+    )
+    return {
+        "clean_pdb": str(clean_pdb),
+        "receptor_pdbqt": str(pdbqt_path),
+        "chain": chain_tag,
+        "stem": safe_stem,
+    }
